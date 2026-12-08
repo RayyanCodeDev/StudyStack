@@ -1168,10 +1168,10 @@ with tab_cap:
                                 fid = f"{f.name}_{f.size}"
                                 start, end = pdf_selections[fid]
                                 sliced = pdf_slice(data, start, end)
-                                result = analyze_pdf(sliced, lang=notes_lang)
+                                result = analyze_pdf(sliced)
                                 save_result(result, ("pdf", f.name, f.size, start, end), source=make_pdf_source(f.name, start, end, sliced))
                             else:
-                                result = analyze_image(f, lang=notes_lang)
+                                result = analyze_image(f)
                                 save_result(result, ("img", f.name, f.size), source=make_image_source(f))
 
                         progress_bar.progress(100, text="Analysis Complete!")
