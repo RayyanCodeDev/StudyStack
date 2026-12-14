@@ -12,7 +12,7 @@ import streamlit as st
 import streamlit.components.v1 as components
 from PIL import Image
 from pypdf import PdfReader, PdfWriter
-from backend.ai_pipeline import analyze_image, analyze_pdf, grade_answer, chat_with_notes, think_first_reply, make_distractors
+from backend.ai_pipeline import analyze_image, analyze_pdf, grade_answer, chat_with_notes, think_first_reply, make_distractors, analyze_video, analyze_audio
 from backend.voice import MAX_AUDIO_MB, evaluate_voice
 from backend.auth import EMAIL_RE, auth_configured, sign_in, sign_up, sign_out
 from backend.library import (MAX_SETS, clean_chat, clean_result, delete_set, list_sets,
@@ -1045,7 +1045,28 @@ with tab_home:
                     "keep your streak and compete with friends.")
 
 # --- CAPTURE ---
-MAX_MEDIA_MB = 100  # Adjust to match your backend/API upload limit
+MAX_MEDIA_MB = 50
+def media_panel(kind, title, types):
+    """Upload box + Analyze button for video ('vid') or audio ('aud')."""
+    up = st.file_uploader(title, type=types, key=f"{kind}_uploader_{st.session_state.upload_gen}")
+    if up is None:
+        return
+    size_mb = up.size / (1024 * 1024)
+    if size_mb > MAX_MEDIA_MB:
+        st.error(f"❌ {up.name} ({size_mb:.1f} MB) is larger than the {MAX_MEDIA_MB} MB limit.")
+        return
+    st.info(f"**{up.name}** ({size_mb:.1f} MB). Analysis can take a minute or two. Keep this page open.")
+    if st.button("🚀 Analyze", key=f"cap_start_{kind}"):
+        fn = analyze_video if kind == "vid" else analyze_audio
+        lang = st.session_state.get("cap_notes_lang", "English")
+        with st.spinner("Analysing your recording..."):
+            result = fn(up, lang=lang)
+        save_result(result, (kind, up.name, up.size), source=None)
+        if st.session_state.file_key == (kind, up.name, up.size):      # saved successfully
+            st.session_state.flash = f"✅ Analysis complete (notes in {lang}). Open the other tabs."
+            st.session_state.upload_gen += 1
+            st.rerun()
+# Adjust to match your backend/API upload limit
 
 with tab_cap:
     with card("upload"):
@@ -1086,12 +1107,8 @@ with tab_cap:
                 st.session_state.cap_mode = "Audio Analyzer"
                 st.rerun()
 
-        notes_lang = st.selectbox(
-            "Notes Language (Auto-detects Urdu / English / Roman Urdu code-switching):",
-            ["English", "Urdu", "Roman Urdu"],
-            index=0,
-            key="cap_notes_lang"
-        )
+        if st.session_state.cap_mode != "Images / PDFs":
+            st.selectbox("Notes language", ["English", "Urdu", "Roman Urdu"], key="cap_notes_lang")
 
         if st.session_state.cap_mode == "Images / PDFs":
             uploaded_files = st.file_uploader(
@@ -1185,64 +1202,10 @@ with tab_cap:
                 show_source(st.session_state.source)
 
         elif st.session_state.cap_mode == "Video Upload":
-            uploaded_vid = st.file_uploader(
-                "Upload lecture video",
-                type=["mp4", "mov", "mkv", "webm"],
-                key=f"vid_uploader_{st.session_state.upload_gen}"
-            )
-
-            if uploaded_vid is not None:
-                size_mb = uploaded_vid.size / (1024 * 1024)
-                if size_mb > MAX_MEDIA_MB:
-                    st.error(f"❌ {uploaded_vid.name} ({size_mb:.1f} MB) exceeds the {MAX_MEDIA_MB} MB limit.")
-                else:
-                    est_seconds = max(15, int(size_mb * 12))
-                    est_min = est_seconds // 60
-                    est_sec = est_seconds % 60
-                    time_str = f"{est_min} mins {est_sec} secs" if est_min > 0 else f"{est_sec} seconds"
-
-                    st.info(f"🎥 **{uploaded_vid.name}** ({size_mb:.1f} MB) • Estimated analysis time: **{time_str}**")
-
-                    if st.button("🚀 Analyze Video", key="cap_start_vid"):
-                        progress_bar = st.progress(0, text="Extracting audio track...")
-                        progress_bar.progress(35, text="Auto-detecting Urdu/English speech & transcribing...")
-                        progress_bar.progress(75, text=f"Generating notes, MCQs & flashcards in {notes_lang}...")
-                        
-                        result = analyze_video(uploaded_vid, lang=notes_lang)
-                        save_result(result, ("vid", uploaded_vid.name, uploaded_vid.size), source=None)
-                        
-                        progress_bar.progress(100, text="Video Analysis Complete!")
-                        st.success(f"🎉 Video analyzed! Notes set to **{notes_lang}**.")
-                        time.sleep(1)
-                        st.session_state.upload_gen += 1
-                        st.rerun()
+            media_panel("vid", "Upload a lecture video (mp4, mov, webm)", ["mp4", "mov", "webm"])
 
         elif st.session_state.cap_mode == "Audio Analyzer":
-            uploaded_aud = st.file_uploader(
-                "Upload lecture audio or voice note",
-                type=["mp3", "wav", "m4a", "ogg"],
-                key=f"aud_uploader_{st.session_state.upload_gen}"
-            )
-
-            if uploaded_aud is not None:
-                size_mb = uploaded_aud.size / (1024 * 1024)
-                if size_mb > MAX_MEDIA_MB:
-                    st.error(f"❌ {uploaded_aud.name} ({size_mb:.1f} MB) exceeds the {MAX_MEDIA_MB} MB limit.")
-                else:
-                    est_seconds = max(8, int(size_mb * 8))
-                    est_min = est_seconds // 60
-                    est_sec = est_seconds % 60
-                    time_str = f"{est_min} mins {est_sec} secs" if est_min > 0 else f"{est_sec} seconds"
-
-                    st.info(f"🎙️ **{uploaded_aud.name}** ({size_mb:.1f} MB) • Estimated analysis time: **{time_str}**")
-
-                    if st.button("🚀 Analyze Audio", key="cap_start_aud"):
-                        progress_bar = st.progress(0, text="Detecting language & code-switching...")
-                        progress_bar.progress(50, text="Transcribing lecture segments...")
-                        progress_bar.progress(75, text=f"Generating notes in {notes_lang}...")
-                        
-                        result = analyze_audio(uploaded_aud, lang=notes_lang)
-                        save_result(result, ("aud", uploaded_aud.name, uploaded_aud.size), source=None)
+            media_panel("aud", "Upload lecture audio or a voice note (mp3, wav)", ["mp3", "wav"])
       
 
 # --- MY LIBRARY ---
