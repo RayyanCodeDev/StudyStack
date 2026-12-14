@@ -2,6 +2,7 @@ import os
 import json
 import time
 import re
+import tempfile
 from dotenv import load_dotenv
 from google import genai
 from google.genai import errors, types
@@ -327,3 +328,58 @@ Items:
         return out
     except Exception:
         return {}
+
+MEDIA_PROMPT = (
+    PROMPT.replace("an OCR + classification engine", "a transcription + classification engine")
+    .replace("Read the screenshot", "Listen to the recording")
+    .replace('"raw_text": "The exact text extracted from the image"',
+             '"raw_text": "Condensed transcript of the main spoken content, at most about 1500 words"')
+    + "\nThis is a lecture recording: cover all main points in the notes and write 8 to 12 flashcards.\n"
+)
+
+
+def _analyze_media(uploaded, lang="English"):
+    """Upload an audio or video file to Gemini, wait until it is ready, and return the study-set JSON."""
+    path = None
+    client = None
+    remote = None
+    try:
+        suffix = os.path.splitext(uploaded.name)[1] or ".bin"
+        with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tmp:
+            tmp.write(uploaded.getvalue())
+            path = tmp.name
+        client = get_client()
+        remote = client.files.upload(file=path)
+        state = ""
+        for _ in range(60):                       # wait up to about 3 minutes
+            remote = client.files.get(name=remote.name)
+            state = getattr(remote.state, "name", str(remote.state))
+            if state != "PROCESSING":
+                break
+            time.sleep(3)
+        if state != "ACTIVE":
+            return {"error": "⚠️ The file could not be processed. Try a shorter clip, or a different format (mp3, wav, mp4)."}
+        prompt = (MEDIA_PROMPT
+                  + f"\nWrite the values of subject, topic, summary, detailed_notes, key_concepts and flashcards in {lang}. "
+                  + "Keep the JSON keys in English, and keep subject as one of the school subject names in English. "
+                  + _lang_rule(lang) + "\n")
+        return _run(prompt, remote)
+    except Exception as e:
+        return {"error": friendly_error(e)}
+    finally:
+        try:
+            if client is not None and remote is not None:
+                client.files.delete(name=remote.name)
+        except Exception:
+            pass
+        if path and os.path.exists(path):
+            os.remove(path)
+
+
+def analyze_video(uploaded, lang="English"):
+    return _analyze_media(uploaded, lang)
+
+
+def analyze_audio(uploaded, lang="English"):
+    return _analyze_media(uploaded, lang)
+        
